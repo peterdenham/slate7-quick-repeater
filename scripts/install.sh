@@ -9,60 +9,76 @@ ROUTER_USER="${2:-root}"
 TARGET="${ROUTER_USER}@${ROUTER_IP}"
 
 echo "==> Installing Slate 7 Quick Repeater to ${TARGET}..."
+echo "    (Bundling files over a single SSH session — enter your admin password once if prompted.)"
 
-# Verify SSH connectivity
-ssh -o ConnectTimeout=8 "$TARGET" "true"
-
-# Create target directories and back up /etc/sysupgrade.conf once
-ssh "$TARGET" '
+# Bundle router files into a single tar stream (COPYFILE_DISABLE=1 avoids macOS ._* files
+# and a single SSH connection avoids repeated password prompts or OpenSSH 9+ scp SFTP issues).
+COPYFILE_DISABLE=1 tar -C "${REPO_ROOT}/router" -cf - \
+    www/index.html \
+    lua/quick_repeater_api.lua \
+    lua/portal_redirect.lua \
+    bin/quick-repeater-portal.sh \
+    hotplug/99-quick-repeater \
+    init/quick-repeater \
+    nginx/quick-repeater.conf \
+| ssh -o ConnectTimeout=8 "$TARGET" '
 set -eu
-mkdir -p /www/quick-repeater /usr/share/quick-repeater /etc/quick-repeater.backup /etc/hotplug.d/iface
+
+STAGE_DIR="/tmp/quick-repeater-install.$$"
+cleanup() { rm -rf "$STAGE_DIR"; }
+trap cleanup EXIT
+
+mkdir -p "$STAGE_DIR" /www/quick-repeater /usr/share/quick-repeater /etc/quick-repeater.backup /etc/hotplug.d/iface
+tar -C "$STAGE_DIR" -xf -
+
+# Back up /etc/sysupgrade.conf once (preserve original)
 if [ -f /etc/sysupgrade.conf ] && [ ! -f /etc/quick-repeater.backup/sysupgrade.conf ]; then
     cp -p /etc/sysupgrade.conf /etc/quick-repeater.backup/sysupgrade.conf
 fi
-'
 
-# Stream files directly over SSH (avoids OpenSSH 9+ scp SFTP issues on OpenWrt Dropbear)
-echo "==> Uploading UI, Lua API, nginx config, and watchdog scripts..."
-ssh "$TARGET" 'cat > /www/quick-repeater/index.html && chmod 644 /www/quick-repeater/index.html' \
-    < "${REPO_ROOT}/router/www/index.html"
+# Back up existing quick-repeater.conf if upgrading so we can restore on nginx -t failure
+PREV_NGINX_BAK=""
+if [ -f /etc/nginx/conf.d/quick-repeater.conf ]; then
+    PREV_NGINX_BAK="$STAGE_DIR/prev-quick-repeater.conf"
+    cp -p /etc/nginx/conf.d/quick-repeater.conf "$PREV_NGINX_BAK"
+fi
 
-ssh "$TARGET" 'cat > /usr/share/quick-repeater/api.lua && chmod 644 /usr/share/quick-repeater/api.lua' \
-    < "${REPO_ROOT}/router/lua/quick_repeater_api.lua"
+echo "==> Installing files..."
+cp "$STAGE_DIR/www/index.html" /www/quick-repeater/index.html
+chmod 644 /www/quick-repeater/index.html
 
-ssh "$TARGET" 'cat > /usr/share/quick-repeater/portal_redirect.lua && chmod 644 /usr/share/quick-repeater/portal_redirect.lua' \
-    < "${REPO_ROOT}/router/lua/portal_redirect.lua"
+cp "$STAGE_DIR/lua/quick_repeater_api.lua" /usr/share/quick-repeater/api.lua
+chmod 644 /usr/share/quick-repeater/api.lua
 
-ssh "$TARGET" 'cat > /usr/sbin/quick-repeater-portal && chmod 755 /usr/sbin/quick-repeater-portal' \
-    < "${REPO_ROOT}/router/bin/quick-repeater-portal.sh"
+cp "$STAGE_DIR/lua/portal_redirect.lua" /usr/share/quick-repeater/portal_redirect.lua
+chmod 644 /usr/share/quick-repeater/portal_redirect.lua
 
-ssh "$TARGET" 'cat > /etc/hotplug.d/iface/99-quick-repeater && chmod 755 /etc/hotplug.d/iface/99-quick-repeater' \
-    < "${REPO_ROOT}/router/hotplug/99-quick-repeater"
+cp "$STAGE_DIR/bin/quick-repeater-portal.sh" /usr/sbin/quick-repeater-portal
+chmod 755 /usr/sbin/quick-repeater-portal
 
-ssh "$TARGET" 'cat > /etc/init.d/quick-repeater && chmod 755 /etc/init.d/quick-repeater' \
-    < "${REPO_ROOT}/router/init/quick-repeater"
+cp "$STAGE_DIR/hotplug/99-quick-repeater" /etc/hotplug.d/iface/99-quick-repeater
+chmod 755 /etc/hotplug.d/iface/99-quick-repeater
 
-ssh "$TARGET" 'cat > /etc/nginx/conf.d/quick-repeater.conf && chmod 644 /etc/nginx/conf.d/quick-repeater.conf' \
-    < "${REPO_ROOT}/router/nginx/quick-repeater.conf"
+cp "$STAGE_DIR/init/quick-repeater" /etc/init.d/quick-repeater
+chmod 755 /etc/init.d/quick-repeater
 
-# Validate nginx config before reloading; roll back nginx conf if invalid
+cp "$STAGE_DIR/nginx/quick-repeater.conf" /etc/nginx/conf.d/quick-repeater.conf
+chmod 644 /etc/nginx/conf.d/quick-repeater.conf
+
 echo "==> Validating nginx configuration..."
-ssh "$TARGET" '
-set -eu
 if ! nginx -t; then
-    echo "ERROR: nginx -t failed; removing /etc/nginx/conf.d/quick-repeater.conf to preserve stock UI!" >&2
-    rm -f /etc/nginx/conf.d/quick-repeater.conf
+    echo "ERROR: nginx -t failed; rolling back /etc/nginx/conf.d/quick-repeater.conf to preserve stock Router Admin UI!" >&2
+    if [ -n "$PREV_NGINX_BAK" ] && [ -f "$PREV_NGINX_BAK" ]; then
+        cp -p "$PREV_NGINX_BAK" /etc/nginx/conf.d/quick-repeater.conf
+    else
+        rm -f /etc/nginx/conf.d/quick-repeater.conf
+    fi
     exit 1
 fi
 nginx -s reload
-'
 
-# Register paths in /etc/sysupgrade.conf idempotently
 echo "==> Registering persistence in /etc/sysupgrade.conf..."
-ssh "$TARGET" '
-set -eu
 touch /etc/sysupgrade.conf
-# Strip any previous quick-repeater block
 sed -i "/^# BEGIN quick-repeater$/,/^# END quick-repeater$/d" /etc/sysupgrade.conf
 cat >> /etc/sysupgrade.conf <<EOF
 # BEGIN quick-repeater
@@ -74,17 +90,19 @@ cat >> /etc/sysupgrade.conf <<EOF
 /etc/init.d/quick-repeater
 # END quick-repeater
 EOF
-'
 
-# Enable and start watchdog + reconcile current WAN state
 echo "==> Enabling and starting quick-repeater service..."
-ssh "$TARGET" '
-set -eu
 /etc/init.d/quick-repeater enable
-/etc/init.d/quick-repeater restart
+if /etc/init.d/quick-repeater running 2>/dev/null; then
+    /etc/init.d/quick-repeater restart
+else
+    /etc/init.d/quick-repeater start
+fi
 /usr/sbin/quick-repeater-portal reconcile
 /usr/sbin/quick-repeater-portal status
 '
 
 echo ""
 echo "Done! Quick Repeater is live at: http://${ROUTER_IP}:8088/"
+echo "Stock GL.iNet Router Admin remains at: http://${ROUTER_IP}/"
+echo "To uninstall anytime: ./scripts/uninstall.sh ${ROUTER_IP} ${ROUTER_USER}"

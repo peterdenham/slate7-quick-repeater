@@ -2,7 +2,7 @@
 # Fires immediately on netifd interface state changes (ifup/ifdown/ifupdate).
 
 case "${INTERFACE:-}" in
-    wan|wan6|secondwan|secondwan6|wwan|wwan6|tethering|tethering6|modem_*|cellular*)
+    wan|wan6|secondwan|secondwan6|wwan|wwan6|wwan_*|tethering|tethering6|modem|modem_*|cellular*)
         case "${ACTION:-}" in
             ifup|ifdown|ifupdate|free)
                 [ -x /usr/sbin/quick-repeater-portal ] && /usr/sbin/quick-repeater-portal reconcile &

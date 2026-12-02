@@ -257,7 +257,34 @@
   .notice.warn .notice-title { color: var(--amber); }
   .notice.err .notice-title { color: var(--red); }
   .notice-text { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
-  .notice-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .notice-steps {
+    margin: 8px 0 0;
+    padding-left: 17px;
+    font-size: 12px;
+    color: var(--ink-2);
+    line-height: 1.5;
+  }
+  .notice-steps code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11.5px;
+    background: var(--surface-pressed);
+    padding: 1px 4px;
+    border-radius: 4px;
+    color: var(--ink);
+  }
+  .notice-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  .sheet-hint {
+    font-size: 12px;
+    color: var(--ink-3);
+    line-height: 1.4;
+  }
+  .sheet-hint a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .sheet-hint a:hover { text-decoration: underline; }
 
   .icon-close {
     background: transparent;
@@ -693,7 +720,7 @@
       <h1>Slate 7</h1>
       <span class="title-model">Wi-Fi Repeater</span>
     </div>
-    <a id="adminLink" class="topbar-link" href="http://192.168.8.1/" target="_blank" rel="noopener">
+    <a id="adminLink" class="topbar-link" href="http://192.168.8.1/">
       <span>Router Admin</span>
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
@@ -702,6 +729,23 @@
       </svg>
     </a>
   </header>
+
+  <noscript>
+    <div class="notice warn">
+      <div class="notice-body">
+        <div class="notice-title">JavaScript is required for Quick Repeater</div>
+        <div class="notice-text">Use the built-in GL.iNet Router Admin interface instead:</div>
+        <ol class="notice-steps">
+          <li>Open <code>http://192.168.8.1/</code> in your browser.</li>
+          <li>Sign in with your GL.iNet router admin password.</li>
+          <li>Go to <strong>Internet &rarr; Repeater</strong> to choose a Wi-Fi network.</li>
+        </ol>
+        <div class="notice-actions">
+          <a class="btn btn-primary btn-sm" href="http://192.168.8.1/">Open Router Admin</a>
+        </div>
+      </div>
+    </div>
+  </noscript>
 
   <section class="section" aria-label="Connection status">
     <div id="connSurface" class="surface">
@@ -788,17 +832,37 @@
 (() => {
   const state = {
     status: null,
+    statusFailures: 0,
+    lastStatusError: '',
     networks: [],
     filter: '',
     scanning: false,
+    disconnecting: false,
     connectingTarget: null,
     connectStartedAt: 0,
-    notice: null, // { type: 'ok'|'warn'|'err', title, text, hotelAction }
+    notice: null, // { type: 'ok'|'warn'|'err', title, text, hotelAction, adminFallback, dismissible }
     sheet: null,  // { mode: 'network'|'hidden', net, editPassword }
     pollTimer: null,
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function getAdminHost() {
+    if (state.status && state.status.lan_ip) return state.status.lan_ip;
+    const h = window.location.hostname;
+    if (h && h !== 'localhost' && h !== '127.0.0.1') return h;
+    return '192.168.8.1';
+  }
+
+  function getAdminUrl() {
+    return 'http://' + getAdminHost() + '/';
+  }
+
+  function syncAdminLinks() {
+    const url = getAdminUrl();
+    const link = $('adminLink');
+    if (link) link.href = url;
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -807,6 +871,21 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function humanFailReason(code) {
+    const c = String(code || '').toLowerCase();
+    if (!c) return 'Could not connect to this network.';
+    if (c.includes('auth') || c.includes('key') || c.includes('pass') || c.includes('psk') || c.includes('4way')) {
+      return 'Wi-Fi password was rejected. Double-check the password and try again.';
+    }
+    if (c.includes('dhcp') || c.includes('ip')) {
+      return 'Associated with Wi-Fi, but did not receive an IP address from the access point.';
+    }
+    if (c.includes('not_found') || c.includes('no_ap') || c.includes('scan')) {
+      return 'Network is out of range or no longer broadcasting.';
+    }
+    return 'Router reported: ' + code + '. Check the password or try again.';
   }
 
   function signalTier(dbm) {
@@ -876,37 +955,163 @@
     return formatBandName(net.band);
   }
 
-  async function apiGet(path) {
-    const res = await fetch(path, { cache: 'no-store' });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || ('HTTP ' + res.status));
+  async function fetchJson(path, opts, timeoutMs) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs || 12000) : null;
+    try {
+      const res = await fetch(path, Object.assign({ cache: 'no-store' }, opts || {}, controller ? { signal: controller.signal } : {}));
+      const text = await res.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch (_) {
+        throw new Error('Router returned an unexpected response (HTTP ' + res.status + ')');
+      }
+      if (!res.ok || !data || !data.ok) {
+        throw new Error((data && data.error) || ('HTTP ' + res.status));
+      }
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Request timed out — router may be busy or switching Wi-Fi channels');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return data;
   }
 
-  async function apiPost(path, payload) {
-    const res = await fetch(path, {
+  function apiGet(path, timeoutMs) {
+    return fetchJson(path, { method: 'GET' }, timeoutMs || 12000);
+  }
+
+  function apiPost(path, payload, timeoutMs) {
+    return fetchJson(path, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Quick-Repeater': '1',
       },
       body: JSON.stringify(payload || {}),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || ('HTTP ' + res.status));
+    }, timeoutMs || 22000);
+  }
+
+  function adminStepsHtml() {
+    const url = getAdminUrl();
+    return `
+      <ol class="notice-steps">
+        <li>Tap <strong>Open Router Admin</strong> below (or visit <code>${esc(url)}</code> in your browser).</li>
+        <li>Sign in with your GL.iNet router admin password.</li>
+        <li>Open <strong>Internet &rarr; Repeater</strong> to connect or manage Wi-Fi.</li>
+      </ol>
+    `;
+  }
+
+  function renderNotice() {
+    const st = state.status;
+    const rep = (st && st.repeater) || {};
+    const isRepConnected = (rep.state === 2 || rep.state_s === 'connected') && rep.ssid;
+    const noticeSlot = $('noticeSlot');
+
+    let activeNotice = state.notice;
+
+    if (!activeNotice && st && st.repeater_ok === false) {
+      activeNotice = {
+        type: 'err',
+        title: 'Quick Repeater backend unavailable',
+        text: st.repeater_error || 'Could not reach the Slate 7 repeater service.',
+        adminFallback: true,
+        dismissible: false,
+      };
+    } else if (!activeNotice && state.statusFailures >= 2) {
+      activeNotice = {
+        type: 'err',
+        title: 'Unable to reach Quick Repeater API',
+        text: state.lastStatusError || 'Make sure you are connected to the Slate 7 Wi-Fi.',
+        adminFallback: true,
+        retryAction: true,
+        dismissible: false,
+      };
+    } else if (!activeNotice && isRepConnected && rep.portal) {
+      activeNotice = {
+        type: 'warn',
+        title: 'Hotel sign-in required',
+        text: 'This network has a captive portal. Local redirect is off so you can sign in directly.',
+        hotelAction: true,
+        dismissible: false,
+      };
     }
-    return data;
+
+    if (!activeNotice) {
+      noticeSlot.className = 'hide';
+      noticeSlot.innerHTML = '';
+      return;
+    }
+
+    const adminUrl = getAdminUrl();
+    noticeSlot.className = '';
+    noticeSlot.innerHTML = `
+      <div class="notice ${esc(activeNotice.type)}">
+        <div class="notice-body">
+          <div class="notice-title">${esc(activeNotice.title)}</div>
+          <div class="notice-text">${esc(activeNotice.text)}</div>
+          ${activeNotice.adminFallback ? adminStepsHtml() : ''}
+          ${(activeNotice.hotelAction || activeNotice.adminFallback || activeNotice.retryAction) ? `
+            <div class="notice-actions">
+              ${activeNotice.hotelAction ? `<a class="btn btn-primary btn-sm" href="http://neverssl.com/">Open Captive Portal</a>` : ''}
+              ${activeNotice.retryAction ? `<button id="retryStatusBtn" class="btn-outline" type="button">Retry</button>` : ''}
+              ${activeNotice.adminFallback ? `<a class="btn ${activeNotice.hotelAction ? 'btn-secondary' : 'btn-primary'} btn-sm" href="${esc(adminUrl)}">Open Router Admin</a>` : ''}
+            </div>
+          ` : ''}
+        </div>
+        ${activeNotice.dismissible !== false ? `
+          <button id="dismissNotice" class="icon-close" type="button" aria-label="Dismiss">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        ` : ''}
+      </div>
+    `;
+
+    const dismissBtn = $('dismissNotice');
+    if (dismissBtn) {
+      dismissBtn.onclick = () => {
+        state.notice = null;
+        renderNotice();
+      };
+    }
+    const retryBtn = $('retryStatusBtn');
+    if (retryBtn) {
+      retryBtn.onclick = () => {
+        state.statusFailures = 0;
+        refreshStatus();
+        scanNetworks(false);
+      };
+    }
   }
 
   function renderStatus() {
+    syncAdminLinks();
     const st = state.status;
-    if (!st) return;
+    const surface = $('connSurface');
 
-    const lanIp = st.lan_ip || '192.168.8.1';
-    $('adminLink').href = 'http://' + lanIp + '/';
+    if (!st) {
+      if (state.statusFailures >= 2) {
+        surface.innerHTML = `
+          <div class="conn-row">
+            <div class="conn-icon">${wifiArcsSvg(-90)}</div>
+            <div class="conn-body">
+              <div class="conn-title">Connection status unavailable</div>
+              <div class="conn-sub">Use Router Admin at <span class="mono">${esc(getAdminHost())}</span> if needed</div>
+            </div>
+            <a class="btn-outline" style="text-decoration:none;" href="${esc(getAdminUrl())}">Admin</a>
+          </div>
+        `;
+      }
+      renderNotice();
+      return;
+    }
 
     const rep = st.repeater || {};
     const uplinks = st.uplinks || {};
@@ -914,8 +1119,7 @@
     const isConnecting = Boolean(state.connectingTarget) || rep.state === 1 || rep.state_s === 'connecting';
     const hasWiredWan = (uplinks.wan && uplinks.wan.up) || (uplinks.secondwan && uplinks.secondwan.up);
     const hasTether = uplinks.tethering && uplinks.tethering.up;
-
-    const surface = $('connSurface');
+    const hasCellular = uplinks.cellular && uplinks.cellular.up;
 
     if (isConnecting) {
       const target = state.connectingTarget || rep.ssid || 'network';
@@ -946,13 +1150,19 @@
             <div class="conn-title">${esc(rep.ssid)}</div>
             <div class="conn-sub">${parts.join(' · ')}</div>
           </div>
-          <button id="disconnectBtn" class="btn-outline" type="button">Disconnect</button>
+          <button id="disconnectBtn" class="btn-outline" type="button" ${state.disconnecting ? 'disabled' : ''}>
+            ${state.disconnecting ? 'Disconnecting…' : 'Disconnect'}
+          </button>
         </div>
       `;
       $('disconnectBtn').onclick = doDisconnect;
-    } else if (hasWiredWan || hasTether) {
-      const label = hasWiredWan ? 'Ethernet WAN' : 'USB Tethering';
-      const rawIp = (uplinks.wan && uplinks.wan.ip) || (uplinks.secondwan && uplinks.secondwan.ip) || (uplinks.tethering && uplinks.tethering.ip) || '';
+    } else if (hasWiredWan || hasTether || hasCellular) {
+      const label = hasWiredWan ? 'Ethernet WAN' : (hasTether ? 'USB Tethering' : 'Cellular Modem');
+      const rawIp = (uplinks.wan && uplinks.wan.ip)
+        || (uplinks.secondwan && uplinks.secondwan.ip)
+        || (uplinks.tethering && uplinks.tethering.ip)
+        || (uplinks.cellular && uplinks.cellular.ip)
+        || '';
       const ipClean = rawIp.replace(/\/\d+$/, '');
       surface.innerHTML = `
         <div class="conn-row">
@@ -976,53 +1186,7 @@
     }
 
     $('portalFoot').textContent = st.portal_active ? 'Captive redirect on' : 'Redirect off';
-
-    // Notice slot (connection result, error, or hotel captive portal detected)
-    const noticeSlot = $('noticeSlot');
-    let activeNotice = state.notice;
-    if (!activeNotice && isRepConnected && rep.portal) {
-      activeNotice = {
-        type: 'warn',
-        title: 'Hotel sign-in required',
-        text: 'This network has a captive portal. Local redirect is off so you can sign in directly.',
-        hotelAction: true,
-        dismissible: false,
-      };
-    }
-
-    if (activeNotice) {
-      noticeSlot.className = '';
-      noticeSlot.innerHTML = `
-        <div class="notice ${esc(activeNotice.type)}">
-          <div class="notice-body">
-            <div class="notice-title">${esc(activeNotice.title)}</div>
-            <div class="notice-text">${esc(activeNotice.text)}</div>
-            ${activeNotice.hotelAction ? `
-              <div class="notice-actions">
-                <a class="btn btn-primary btn-sm" href="http://neverssl.com/">Open Captive Portal</a>
-              </div>
-            ` : ''}
-          </div>
-          ${activeNotice.dismissible !== false ? `
-            <button id="dismissNotice" class="icon-close" type="button" aria-label="Dismiss">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-              </svg>
-            </button>
-          ` : ''}
-        </div>
-      `;
-      const dismissBtn = $('dismissNotice');
-      if (dismissBtn) {
-        dismissBtn.onclick = () => {
-          state.notice = null;
-          renderStatus();
-        };
-      }
-    } else {
-      noticeSlot.className = 'hide';
-      noticeSlot.innerHTML = '';
-    }
+    renderNotice();
   }
 
   function renderNetworks() {
@@ -1107,6 +1271,7 @@
 
     const body = $('sheetBody');
     const submitBtn = $('sheetSubmit');
+    submitBtn.disabled = Boolean(state.connectingTarget);
 
     if (sh.mode === 'hidden') {
       $('sheetTitle').textContent = 'Join hidden network';
@@ -1127,6 +1292,7 @@
             <button class="eye-toggle" type="button" data-for="fKey" aria-label="Show password">${eyeSvg(false)}</button>
           </div>
         </div>
+        <div class="sheet-hint">Need static IP, BSSID lock, or MAC cloning? Open <a href="${esc(getAdminUrl())}">Router Admin</a>.</div>
       `;
       bindEyeButtons(body);
       backdrop.classList.add('open');
@@ -1178,6 +1344,7 @@
             <button class="eye-toggle" type="button" data-for="fKey" aria-label="Show password">${eyeSvg(false)}</button>
           </div>
         </div>
+        ${isEnterprise ? `<div class="sheet-hint">For custom EAP methods or certificates, use <a href="${esc(getAdminUrl())}">Router Admin</a> (&rarr; Internet &rarr; Repeater).</div>` : ''}
       `;
       bindEyeButtons(body);
     }
@@ -1213,8 +1380,10 @@
 
   async function refreshStatus() {
     try {
-      const data = await apiGet('/api/status');
+      const data = await apiGet('/api/status', 10000);
       state.status = data;
+      state.statusFailures = 0;
+      state.lastStatusError = '';
 
       if (state.connectingTarget) {
         const rep = data.repeater || {};
@@ -1229,7 +1398,7 @@
             title: 'Connected to ' + rep.ssid,
             text: rep.portal
               ? 'Hotel login page detected. Local redirect is off — tap below to sign in.'
-              : (ipClean ? `Assigned ${ipClean}. ` : '') + 'Local redirect is off. You can close this window, or open a hotel login page if prompted.',
+              : (ipClean ? `Assigned ${ipClean}. ` : '') + 'Local redirect is off. You can close this window, or tap below if the hotel needs a web login.',
             hotelAction: true,
             dismissible: true,
           };
@@ -1239,8 +1408,8 @@
           state.notice = {
             type: 'err',
             title: 'Connection failed (' + rep.fail_type + ')',
-            text: 'Verify the Wi-Fi password and try again.',
-            hotelAction: false,
+            text: humanFailReason(rep.fail_type) + ' If this keeps failing, connect via Router Admin:',
+            adminFallback: true,
             dismissible: true,
           };
         } else if (elapsed > 35) {
@@ -1248,16 +1417,21 @@
           state.notice = {
             type: 'err',
             title: 'Connection timed out',
-            text: 'The access point did not respond in time. Check the password or signal and retry.',
-            hotelAction: false,
+            text: 'The access point did not respond in time. Verify the password or connect via Router Admin:',
+            adminFallback: true,
             dismissible: true,
           };
         }
       }
 
       renderStatus();
-    } catch (_) {
-      // Quiet retry during channel switch
+    } catch (err) {
+      state.statusFailures += 1;
+      state.lastStatusError = (err && err.message) || 'Network error';
+      // During an active channel switch allow extra grace retries before warning
+      if (!state.connectingTarget || state.statusFailures >= 6) {
+        renderStatus();
+      }
     }
   }
 
@@ -1265,14 +1439,22 @@
     if (state.scanning && !cached) return;
     if (!cached) setScanning(true);
     try {
-      const data = await apiGet('/api/scan?cached=' + (cached ? '1' : '0'));
+      const data = await apiGet('/api/scan?cached=' + (cached ? '1' : '0'), cached ? 10000 : 28000);
       if (Array.isArray(data.networks) && (data.networks.length > 0 || !cached)) {
         state.networks = data.networks;
         renderNetworks();
       }
     } catch (err) {
       if (!cached && !state.networks.length) {
-        $('netList').innerHTML = `<div class="empty-state">Scan failed: ${esc(err.message)}</div>`;
+        const adminUrl = getAdminUrl();
+        $('netList').innerHTML = `
+          <div class="empty-state">
+            <div>Scan failed: ${esc((err && err.message) || 'Unknown error')}</div>
+            <div style="margin-top:10px;font-size:12.5px;">
+              Tap Refresh to try again, or open <a href="${esc(adminUrl)}" style="color:var(--accent);font-weight:600;text-decoration:none;">Router Admin (${esc(getAdminHost())})</a> &rarr; Internet &rarr; Repeater.
+            </div>
+          </div>
+        `;
       }
     } finally {
       if (!cached) setScanning(false);
@@ -1280,6 +1462,7 @@
   }
 
   async function doConnect(payload) {
+    if (state.connectingTarget) return;
     closeSheet();
     state.notice = null;
     state.connectingTarget = payload.ssid;
@@ -1287,15 +1470,15 @@
     renderStatus();
 
     try {
-      await apiPost('/api/connect', payload);
+      await apiPost('/api/connect', payload, 22000);
       scheduleFastPoll();
     } catch (err) {
       state.connectingTarget = null;
       state.notice = {
         type: 'err',
         title: 'Could not start connection',
-        text: err.message,
-        hotelAction: false,
+        text: ((err && err.message) || 'Request failed') + '. You can also connect via Router Admin:',
+        adminFallback: true,
         dismissible: true,
       };
       renderStatus();
@@ -1303,22 +1486,22 @@
   }
 
   async function doDisconnect() {
-    const btn = $('disconnectBtn');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Disconnecting…';
-    }
+    if (state.disconnecting) return;
+    state.disconnecting = true;
     state.notice = null;
+    renderStatus();
     try {
-      await apiPost('/api/disconnect', {});
+      await apiPost('/api/disconnect', {}, 12000);
+      state.disconnecting = false;
       await refreshStatus();
       scanNetworks(false);
     } catch (err) {
+      state.disconnecting = false;
       state.notice = {
         type: 'err',
         title: 'Disconnect failed',
-        text: err.message,
-        hotelAction: false,
+        text: ((err && err.message) || 'Request failed') + '. You can disconnect from Router Admin:',
+        adminFallback: true,
         dismissible: true,
       };
       renderStatus();
@@ -1335,6 +1518,20 @@
       }
     }, 1200);
   }
+
+  // Global error safety net so unexpected browser errors always surface the Router Admin fallback
+  window.addEventListener('error', () => {
+    if (!state.notice) {
+      state.notice = {
+        type: 'err',
+        title: 'Unexpected interface error',
+        text: 'Use the built-in GL.iNet Router Admin to manage Wi-Fi:',
+        adminFallback: true,
+        dismissible: true,
+      };
+      renderNotice();
+    }
+  });
 
   // Event bindings
   $('scanBtn').onclick = () => scanNetworks(false);
@@ -1358,7 +1555,7 @@
   $('sheetForm').onsubmit = (e) => {
     e.preventDefault();
     const sh = state.sheet;
-    if (!sh) return;
+    if (!sh || state.connectingTarget) return;
 
     const remember = $('sheetRemember').checked;
 
@@ -1388,7 +1585,8 @@
     });
   };
 
-  // Initial load: instant cached scan + live refresh
+  // Initial load: point Admin link at actual router host, show cached networks immediately, then refresh
+  syncAdminLinks();
   refreshStatus();
   scanNetworks(true).then(() => scanNetworks(false));
   state.pollTimer = setInterval(refreshStatus, 5000);

@@ -8,7 +8,7 @@
 set -eu
 
 PORTAL_FILE="/tmp/hosts/quick-repeater"
-TMP_FILE="/tmp/quick-repeater.hosts.tmp"
+TMP_FILE="/tmp/quick-repeater.hosts.tmp.$$"
 LOCK_DIR="/tmp/quick-repeater.lock"
 TAG="quick-repeater"
 
@@ -22,19 +22,32 @@ www.msftncsi.com
 detectportal.firefox.com
 "
 
+cleanup_lock() {
+    rm -f "$TMP_FILE" 2>/dev/null || true
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+}
+
 acquire_lock() {
-    local tries=0
+    local tries=0 owner_pid
     while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+        # Reclaim immediately if lock owner process is no longer alive
+        if [ -f "$LOCK_DIR/pid" ]; then
+            owner_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+            if [ -n "$owner_pid" ] && ! kill -0 "$owner_pid" 2>/dev/null; then
+                rm -rf "$LOCK_DIR" 2>/dev/null || true
+                continue
+            fi
+        fi
         tries=$((tries + 1))
-        if [ "$tries" -ge 30 ]; then
-            # Stale lock guard
-            rmdir "$LOCK_DIR" 2>/dev/null || rm -rf "$LOCK_DIR" 2>/dev/null || true
+        if [ "$tries" -ge 10 ]; then
+            rm -rf "$LOCK_DIR" 2>/dev/null || true
             mkdir "$LOCK_DIR" 2>/dev/null || true
             break
         fi
         sleep 1
     done
-    trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
+    printf '%s\n' "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
+    trap cleanup_lock EXIT INT TERM
 }
 
 get_lan_ip() {
@@ -56,18 +69,22 @@ signal_dnsmasq() {
     /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 }
 
-# Returns 0 if any WAN uplink is associated/up, 1 if completely offline.
+# Returns 0 if any WAN uplink is associated/up with an IP address, 1 if completely offline.
 any_wan_up() {
-    local iface status up rep_state
+    local iface status up ipv4 ipv6 rep_state
 
     # Check all known WAN-class netifd interfaces
     for iface in $(ubus list 'network.interface.*' 2>/dev/null | sed 's/^network\.interface\.//'); do
         case "$iface" in
-            wan|wan6|secondwan|secondwan6|wwan|wwan6|tethering|tethering6|modem_*|cellular*)
+            wan|wan6|secondwan|secondwan6|wwan|wwan6|wwan_*|tethering|tethering6|modem|modem_*|cellular*)
                 status="$(ubus call "network.interface.${iface}" status 2>/dev/null || true)"
                 up="$(printf '%s' "$status" | jsonfilter -e '@.up' 2>/dev/null || true)"
                 if [ "$up" = "true" ]; then
-                    return 0
+                    ipv4="$(printf '%s' "$status" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)"
+                    ipv6="$(printf '%s' "$status" | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null || true)"
+                    if [ -n "$ipv4" ] || [ -n "$ipv6" ]; then
+                        return 0
+                    fi
                 fi
                 ;;
         esac
@@ -150,6 +167,7 @@ case "$CMD" in
         disable_portal
         ;;
     watchdog)
+        trap 'exit 0' INT TERM
         # Lightweight safety-net loop alongside hotplug.d
         while true; do
             ( acquire_lock; reconcile ) || true

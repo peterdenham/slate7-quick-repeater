@@ -15,8 +15,8 @@ if [ -x /etc/init.d/quick-repeater ]; then
     /etc/init.d/quick-repeater disable 2>/dev/null || true
 fi
 
-rm -f /tmp/hosts/quick-repeater /tmp/quick-repeater.hosts.tmp
-rmdir /tmp/quick-repeater.lock 2>/dev/null || true
+rm -f /tmp/hosts/quick-repeater /tmp/quick-repeater.hosts.tmp*
+rm -rf /tmp/quick-repeater.lock
 
 rm -f \
     /etc/nginx/conf.d/quick-repeater.conf \
@@ -34,7 +34,7 @@ if [ -f /etc/sysupgrade.conf ]; then
 fi
 
 # Signal dnsmasq (inside ujail) via procd to drop any cached portal host entries
-ubus call service signal '{"name":"dnsmasq","signal":1}' >/dev/null 2>&1 || \
+ubus call service signal '\''{"name":"dnsmasq","signal":1}'\'' >/dev/null 2>&1 || \
     /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 
 nginx -t

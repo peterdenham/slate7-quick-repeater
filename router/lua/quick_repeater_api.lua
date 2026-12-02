@@ -60,57 +60,101 @@ local function read_json_body()
     if not data or data == "" then
         return {}
     end
-    local parsed, err = cjson.decode(data)
-    if not parsed or type(parsed) ~= "table" then
-        return nil, err or "Invalid JSON body"
+    local ok, parsed, err = pcall(cjson.decode, data)
+    if not ok or type(parsed) ~= "table" then
+        return nil, (type(parsed) == "string" and parsed) or err or "Invalid JSON body"
     end
     return parsed
 end
 
 local function get_saved_networks()
-    local cursor = uci_mod.cursor()
     local by_ssid = {}
     local list = {}
-    cursor:foreach("repeater", "network", function(s)
-        if s.ssid and s.ssid ~= "" then
-            if not by_ssid[s.ssid] then
-                by_ssid[s.ssid] = {
-                    ssid = s.ssid,
-                    bssid = s.bssid,
-                    key = s.key,
-                    identity = s.identity,
-                    has_key = (s.key ~= nil and s.key ~= ""),
-                }
-                list[#list + 1] = s.ssid
+    local ok = pcall(function()
+        local cursor = uci_mod.cursor()
+        cursor:foreach("repeater", "network", function(s)
+            if type(s.ssid) == "string" and s.ssid ~= "" then
+                local has_key = (type(s.key) == "string" and s.key ~= "")
+                local prev = by_ssid[s.ssid]
+                if not prev then
+                    list[#list + 1] = s.ssid
+                end
+                -- Prefer newer entries or entries with a stored key
+                if not prev or has_key or not prev.has_key then
+                    by_ssid[s.ssid] = {
+                        ssid = s.ssid,
+                        bssid = s.bssid,
+                        key = s.key,
+                        identity = s.identity,
+                        has_key = has_key,
+                    }
+                end
             end
-        end
+        end)
     end)
+    if not ok then
+        return {}, {}
+    end
     return by_ssid, list
 end
 
 local function get_lan_ip()
-    local cursor = uci_mod.cursor()
-    local ip = cursor:get("network", "lan", "ipaddr")
-    if type(ip) == "string" and ip ~= "" then
+    local ok, ip = pcall(function()
+        local cursor = uci_mod.cursor()
+        return cursor:get("network", "lan", "ipaddr")
+    end)
+    if ok and type(ip) == "string" and ip ~= "" then
         return ip
     end
     return "192.168.8.1"
 end
 
+local function safe_ubus_call(object, method, params, timeout)
+    local ok, res, err = pcall(ubus.call, object, method, params or {}, timeout)
+    if not ok then
+        return nil, tostring(res)
+    end
+    return res, err
+end
+
 local function iface_is_up(name)
-    local res = ubus.call("network.interface." .. name, "status", {}, 3000)
-    if type(res) ~= "table" then
+    local res = safe_ubus_call("network.interface." .. name, "status", {}, 3000)
+    if type(res) ~= "table" or res.up ~= true then
         return false, nil
     end
-    local up = (res.up == true)
+
     local ip = nil
-    if type(res["ipv4-address"]) == "table" and res["ipv4-address"][1] then
+    if type(res["ipv4-address"]) == "table" and res["ipv4-address"][1] and res["ipv4-address"][1].address then
         local a = res["ipv4-address"][1]
-        if a.address then
-            ip = a.mask and (a.address .. "/" .. tostring(a.mask)) or a.address
+        ip = a.mask and (a.address .. "/" .. tostring(a.mask)) or a.address
+        return true, ip
+    end
+    if type(res["ipv6-address"]) == "table" and res["ipv6-address"][1] and res["ipv6-address"][1].address then
+        local a = res["ipv6-address"][1]
+        ip = a.mask and (a.address .. "/" .. tostring(a.mask)) or a.address
+        return true, ip
+    end
+
+    return false, nil
+end
+
+local function check_cellular_up()
+    local ok, objs = pcall(ubus.objects)
+    if not ok or type(objs) ~= "table" then
+        return false, nil
+    end
+    for _, obj in ipairs(objs) do
+        if type(obj) == "string" then
+            local name = obj:match("^network%.interface%.(.+)$")
+            if name and (name == "modem" or name:match("^modem_") or name:match("^cellular")) then
+                local up, ip = iface_is_up(name)
+                if up then
+                    return true, ip
+                end
+            end
         end
     end
-    return up, ip
+    return false, nil
 end
 
 local function classify_security(ap)
@@ -152,8 +196,9 @@ local function format_band(band)
 end
 
 local function handle_status()
-    local rep = ubus.call("repeater", "status", {}, 5000)
-    if type(rep) ~= "table" then
+    local rep, rep_err = safe_ubus_call("repeater", "status", {}, 5000)
+    local repeater_ok = (type(rep) == "table")
+    if not repeater_ok then
         rep = {}
     end
 
@@ -161,20 +206,24 @@ local function handle_status()
     local secondwan_up, secondwan_ip = iface_is_up("secondwan")
     local wwan_up, wwan_ip = iface_is_up("wwan")
     local teth_up, teth_ip = iface_is_up("tethering")
+    local cell_up, cell_ip = check_cellular_up()
 
     local _, saved_list = get_saved_networks()
     local ipv4 = type(rep.ipv4) == "table" and rep.ipv4 or {}
 
     return send_json(200, {
         ok = true,
+        repeater_ok = repeater_ok,
+        repeater_error = repeater_ok and nil or tostring(rep_err or "Repeater service unavailable"),
         lan_ip = get_lan_ip(),
         portal_active = file_exists(PORTAL_HOSTS_FILE),
-        any_wan_up = (wan_up or secondwan_up or wwan_up or teth_up),
+        any_wan_up = (wan_up or secondwan_up or wwan_up or teth_up or cell_up or rep.state == 2),
         uplinks = {
             wan = { up = wan_up, ip = wan_ip },
             secondwan = { up = secondwan_up, ip = secondwan_ip },
             wwan = { up = wwan_up, ip = wwan_ip },
             tethering = { up = teth_up, ip = teth_ip },
+            cellular = { up = cell_up, ip = cell_ip },
         },
         repeater = {
             state = rep.state or 0,
@@ -201,12 +250,12 @@ local function handle_scan()
     local args = ngx.req.get_uri_args()
     local cached = (args.cached == "1" or args.cached == "true")
 
-    local res, err = ubus.call("repeater", "scan", { cached = cached }, 25000)
+    local res, err = safe_ubus_call("repeater", "scan", { cached = cached }, 25000)
     if type(res) ~= "table" then
-        return send_json(502, { ok = false, error = err or "Scan failed" })
+        return send_json(502, { ok = false, error = tostring(err or "Wi-Fi scan failed") })
     end
 
-    local rep = ubus.call("repeater", "status", {}, 3000) or {}
+    local rep = safe_ubus_call("repeater", "status", {}, 3000) or {}
     local active_ssid = (rep.state == 2 and type(rep.ssid) == "string") and rep.ssid or ""
     local saved_map = get_saved_networks()
 
@@ -299,18 +348,23 @@ local function handle_connect()
     end
 
     local key = type(body.key) == "string" and body.key or ""
+    if #key > 128 then
+        return send_json(400, { ok = false, error = "Password is too long" })
+    end
     local identity = type(body.identity) == "string" and body.identity or ""
+    if #identity > 128 then
+        return send_json(400, { ok = false, error = "Username is too long" })
+    end
 
     if key == "" and body.use_saved == true then
         local saved_map = get_saved_networks()
         local entry = saved_map[ssid]
-        if entry then
-            if type(entry.key) == "string" and entry.key ~= "" then
-                key = entry.key
-            end
-            if identity == "" and type(entry.identity) == "string" and entry.identity ~= "" then
-                identity = entry.identity
-            end
+        if not entry or not entry.has_key then
+            return send_json(400, { ok = false, error = "Saved password not found on router — enter the Wi-Fi password manually." })
+        end
+        key = entry.key
+        if identity == "" and type(entry.identity) == "string" and entry.identity ~= "" then
+            identity = entry.identity
         end
     end
 
@@ -330,7 +384,7 @@ local function handle_connect()
         params.bssid = body.bssid
     end
 
-    local res, ubus_err = ubus.call("repeater", "connect", params, 20000)
+    local res, ubus_err = safe_ubus_call("repeater", "connect", params, 20000)
     if not res and ubus_err then
         return send_json(502, { ok = false, error = tostring(ubus_err) })
     end
@@ -348,7 +402,7 @@ local function handle_disconnect()
         return send_json(403, { ok = false, error = csrf_err })
     end
 
-    local res, ubus_err = ubus.call("repeater", "disconnect", {}, 10000)
+    local res, ubus_err = safe_ubus_call("repeater", "disconnect", {}, 10000)
     if not res and ubus_err then
         return send_json(502, { ok = false, error = tostring(ubus_err) })
     end
