@@ -1,0 +1,1398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Slate 7 — Wi-Fi</title>
+<style>
+  :root {
+    --bg: #f4f4f5;
+    --surface: #ffffff;
+    --surface-pressed: #f4f4f5;
+    --surface-subtle: #fafafa;
+    --line: #e4e4e7;
+    --line-strong: #d4d4d8;
+    --ink: #111113;
+    --ink-2: #52525b;
+    --ink-3: #8c8c96;
+    --accent: #0066ff;
+    --accent-press: #0052cc;
+    --green: #15803d;
+    --green-bg: #f0fdf4;
+    --green-line: #bbf7d0;
+    --amber: #b45309;
+    --amber-bg: #fffbeb;
+    --amber-line: #fde68a;
+    --red: #b91c1c;
+    --red-bg: #fef2f2;
+    --red-line: #fecaca;
+    --scrim: rgba(0, 0, 0, 0.36);
+    --switch-off: #d4d4d8;
+    --radius: 12px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0a0a0a;
+      --surface: #141415;
+      --surface-pressed: #1e1e20;
+      --surface-subtle: #19191b;
+      --line: #262629;
+      --line-strong: #36363b;
+      --ink: #f4f4f5;
+      --ink-2: #a1a1aa;
+      --ink-3: #71717a;
+      --accent: #3b82f6;
+      --accent-press: #2563eb;
+      --green: #4ade80;
+      --green-bg: #0c1f14;
+      --green-line: #183d26;
+      --amber: #fbbf24;
+      --amber-bg: #1f1708;
+      --amber-line: #42300e;
+      --red: #f87171;
+      --red-bg: #221010;
+      --red-line: #471c1c;
+      --scrim: rgba(0, 0, 0, 0.64);
+      --switch-off: #3f3f46;
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+  }
+
+  .shell {
+    max-width: 480px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 2px 2px;
+  }
+
+  .title-group {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .title-group h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+  }
+
+  .title-model {
+    font-size: 13px;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+
+  .topbar-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-2);
+    text-decoration: none;
+    padding: 6px 2px;
+    white-space: nowrap;
+  }
+  .topbar-link:hover { color: var(--ink); }
+
+  /* Sections & Surfaces */
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .section-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    min-height: 24px;
+  }
+
+  .section-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    letter-spacing: -0.005em;
+  }
+
+  .surface {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  /* Progress hairline */
+  .progress-track {
+    height: 2px;
+    background: var(--line);
+    overflow: hidden;
+    position: relative;
+  }
+  .progress-bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 38%;
+    background: var(--accent);
+    animation: slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(360%); }
+  }
+
+  /* Current Connection Block */
+  .conn-row {
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+  }
+
+  .conn-icon {
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    color: var(--ink-3);
+  }
+  .conn-icon.online { color: var(--green); }
+  .conn-icon.busy { color: var(--accent); }
+
+  .conn-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .conn-title {
+    font-size: 15.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .conn-sub {
+    font-size: 12.5px;
+    color: var(--ink-2);
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .conn-sub .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+  }
+
+  /* Notice Strip (inside or separate surface) */
+  .notice {
+    padding: 12px 15px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+  }
+  .notice.ok {
+    background: var(--green-bg);
+    border-color: var(--green-line);
+  }
+  .notice.warn {
+    background: var(--amber-bg);
+    border-color: var(--amber-line);
+  }
+  .notice.err {
+    background: var(--red-bg);
+    border-color: var(--red-line);
+  }
+  .notice-body { flex: 1; min-width: 0; }
+  .notice-title { font-weight: 600; color: var(--ink); }
+  .notice.ok .notice-title { color: var(--green); }
+  .notice.warn .notice-title { color: var(--amber); }
+  .notice.err .notice-title { color: var(--red); }
+  .notice-text { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+  .notice-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .icon-close {
+    background: transparent;
+    border: none;
+    color: var(--ink-3);
+    padding: 2px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .icon-close:hover { color: var(--ink); }
+
+  /* Buttons */
+  button, a.btn {
+    font-family: inherit;
+    touch-action: manipulation;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  }
+
+  button:focus-visible, a:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-outline {
+    background: transparent;
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .btn-outline:hover:not(:disabled) {
+    background: var(--surface-pressed);
+  }
+
+  .btn-text {
+    background: transparent;
+    border: none;
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 550;
+    padding: 4px 2px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .btn-text:hover:not(:disabled) { opacity: 0.8; }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--accent);
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 16px;
+    font-size: 15px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-press); }
+
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-pressed);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 11px 16px;
+    font-size: 15px;
+    font-weight: 550;
+    text-decoration: none;
+  }
+
+  .btn-sm {
+    padding: 7px 12px;
+    font-size: 13px;
+    border-radius: 8px;
+  }
+
+  /* Filter Bar */
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-subtle);
+  }
+  .filter-bar svg {
+    color: var(--ink-3);
+    flex-shrink: 0;
+  }
+  .filter-input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 14px;
+    padding: 2px 0;
+    outline: none;
+  }
+  .filter-input::placeholder { color: var(--ink-3); }
+  .filter-input:focus-visible { outline: none; }
+
+  /* Network Rows */
+  .net-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .net-row {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    text-align: left;
+    min-height: 56px;
+    position: relative;
+  }
+
+  .net-row + .net-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 53px;
+    right: 0;
+    height: 1px;
+    background: var(--line);
+  }
+
+  .net-row:hover { background: var(--surface-subtle); }
+  .net-row:active { background: var(--surface-pressed); }
+
+  .wifi-ico {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    color: var(--ink);
+  }
+  .net-row.is-connected .wifi-ico { color: var(--green); }
+
+  .net-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .net-ssid {
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.008em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .net-row.is-connected .net-ssid { font-weight: 600; }
+
+  .net-sub {
+    font-size: 12.5px;
+    color: var(--ink-3);
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .net-sub .tag-connected { color: var(--green); font-weight: 500; }
+  .net-sub .tag-saved { color: var(--accent); font-weight: 500; }
+  .net-sub .tag-open { color: var(--amber); }
+
+  .net-trail {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink-3);
+    flex-shrink: 0;
+  }
+
+  .empty-state {
+    padding: 36px 20px;
+    text-align: center;
+    color: var(--ink-3);
+    font-size: 14px;
+  }
+
+  /* Bottom Utility Row */
+  .foot-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 4px;
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+
+  .foot-btn {
+    background: transparent;
+    border: none;
+    padding: 4px 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-2);
+  }
+  .foot-btn:hover { color: var(--ink); }
+
+  /* Bottom Sheet / Modal */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 50;
+    padding: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+  }
+
+  .sheet-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sheet {
+    width: 100%;
+    max-width: 480px;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    border-radius: 16px 16px 0 0;
+    padding: 18px 18px max(20px, env(safe-area-inset-bottom));
+    transform: translateY(16px);
+    transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .sheet-backdrop.open .sheet {
+    transform: translateY(0);
+  }
+
+  @media (min-width: 540px) {
+    .sheet-backdrop {
+      align-items: center;
+      padding: 20px;
+    }
+    .sheet {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+    }
+  }
+
+  .sheet-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .sheet-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    word-break: break-word;
+  }
+
+  .sheet-meta {
+    font-size: 12.5px;
+    color: var(--ink-2);
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .field label {
+    font-size: 12.5px;
+    font-weight: 550;
+    color: var(--ink-2);
+  }
+
+  .input-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .input-box input {
+    width: 100%;
+    font-family: inherit;
+    font-size: 16px;
+    padding: 11px 44px 11px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface-subtle);
+    color: var(--ink);
+  }
+  .input-box input.plain { padding-right: 13px; }
+  .input-box input:focus {
+    border-color: var(--accent);
+    outline: none;
+    background: var(--surface);
+  }
+
+  .eye-toggle {
+    position: absolute;
+    right: 4px;
+    width: 36px;
+    height: 36px;
+    border: none;
+    background: transparent;
+    color: var(--ink-3);
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+  }
+  .eye-toggle:hover { color: var(--ink); }
+
+  .saved-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+
+  /* Native-style Switch */
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 0;
+    font-size: 14px;
+    color: var(--ink-2);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .switch {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+  }
+  .switch-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--switch-off);
+    transition: background-color 0.16s ease;
+  }
+  .switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transition: transform 0.16s ease;
+  }
+  .switch input:checked + .switch-track {
+    background: var(--accent);
+  }
+  .switch input:checked + .switch-track::after {
+    transform: translateX(18px);
+  }
+
+  .sheet-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.6fr;
+    gap: 10px;
+    margin-top: 2px;
+  }
+
+  .spin {
+    animation: spin 0.85s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="title-group">
+      <h1>Slate 7</h1>
+      <span class="title-model">Wi-Fi Repeater</span>
+    </div>
+    <a id="adminLink" class="topbar-link" href="http://192.168.8.1/" target="_blank" rel="noopener">
+      <span>Router Admin</span>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+        <polyline points="15 3 21 3 21 9"/>
+        <line x1="10" y1="14" x2="21" y2="3"/>
+      </svg>
+    </a>
+  </header>
+
+  <section class="section" aria-label="Connection status">
+    <div id="connSurface" class="surface">
+      <div class="conn-row">
+        <div class="conn-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1.2" fill="currentColor" stroke="none"/></svg>
+        </div>
+        <div class="conn-body">
+          <div class="conn-title">Checking connection…</div>
+          <div class="conn-sub">Reading router state</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="noticeSlot" class="hide"></div>
+
+  <section class="section" aria-label="Available Wi-Fi networks">
+    <div class="section-bar">
+      <span id="listTitle" class="section-label">Available Networks</span>
+      <button id="scanBtn" class="btn-text" type="button">
+        <svg id="scanIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <polyline points="21 3 21 9 15 9"/>
+        </svg>
+        <span id="scanLabel">Refresh</span>
+      </button>
+    </div>
+
+    <div class="surface">
+      <div id="filterBar" class="filter-bar hide">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input id="filterInput" class="filter-input" type="search" placeholder="Filter networks…" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <div id="netList" class="net-list">
+        <div class="empty-state">Scanning nearby networks…</div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot-row">
+    <button id="hiddenBtn" class="foot-btn" type="button">Join hidden network…</button>
+    <span id="portalFoot"></span>
+  </footer>
+</div>
+
+<!-- Connect / Hidden Network Bottom Sheet -->
+<div id="sheetBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <form id="sheetForm" class="sheet">
+    <div class="sheet-head">
+      <div>
+        <h2 id="sheetTitle" class="sheet-title"></h2>
+        <div id="sheetMeta" class="sheet-meta"></div>
+      </div>
+      <button id="sheetClose" class="icon-close" type="button" aria-label="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+
+    <div id="sheetBody" style="display:flex;flex-direction:column;gap:12px;"></div>
+
+    <label class="switch-row">
+      <span>Save this network</span>
+      <span class="switch">
+        <input id="sheetRemember" type="checkbox" checked>
+        <span class="switch-track"></span>
+      </span>
+    </label>
+
+    <div class="sheet-actions">
+      <button id="sheetCancel" class="btn-secondary" type="button">Cancel</button>
+      <button id="sheetSubmit" class="btn-primary" type="submit">Connect</button>
+    </div>
+  </form>
+</div>
+
+<script>
+(() => {
+  const state = {
+    status: null,
+    networks: [],
+    filter: '',
+    scanning: false,
+    connectingTarget: null,
+    connectStartedAt: 0,
+    notice: null, // { type: 'ok'|'warn'|'err', title, text, hotelAction }
+    sheet: null,  // { mode: 'network'|'hidden', net, editPassword }
+    pollTimer: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function signalTier(dbm) {
+    if (typeof dbm !== 'number') return 1;
+    if (dbm >= -56) return 3;
+    if (dbm >= -69) return 2;
+    return 1;
+  }
+
+  function wifiArcsSvg(dbm) {
+    const tier = signalTier(dbm);
+    const on = '1';
+    const off = '0.2';
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-label="Signal ${esc(dbm)} dBm">
+      <path d="M2.2 9.4a14.5 14.5 0 0 1 19.6 0" opacity="${tier >= 3 ? on : off}"/>
+      <path d="M5.6 13.1a9.8 9.8 0 0 1 12.8 0" opacity="${tier >= 2 ? on : off}"/>
+      <path d="M9.1 16.8a5 5 0 0 1 5.8 0" opacity="${on}"/>
+      <circle cx="12" cy="20" r="1.25" fill="currentColor" stroke="none"/>
+    </svg>`;
+  }
+
+  function ethernetSvg() {
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="2"/>
+      <path d="M8 10v4M12 10v4M16 10v4"/>
+    </svg>`;
+  }
+
+  function lockSvg() {
+    return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="Password protected">
+      <rect x="4" y="11" width="16" height="10" rx="2"/>
+      <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+    </svg>`;
+  }
+
+  function chevronSvg() {
+    return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polyline points="9 18 15 12 9 6"/>
+    </svg>`;
+  }
+
+  function eyeSvg(visible) {
+    if (visible) {
+      return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C5 20 1 12 1 12a21.8 21.8 0 0 1 5.06-6.94"/>
+        <path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19"/>
+        <line x1="1" y1="1" x2="23" y2="23"/>
+      </svg>`;
+    }
+    return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>`;
+  }
+
+  function formatBandName(b) {
+    if (b === '6G') return '6 GHz';
+    if (b === '5G') return '5 GHz';
+    if (b === '2.4G') return '2.4 GHz';
+    return b || '';
+  }
+
+  function formatBandsList(net) {
+    if (Array.isArray(net.bands) && net.bands.length) {
+      return net.bands.map(formatBandName).join(' / ');
+    }
+    return formatBandName(net.band);
+  }
+
+  async function apiGet(path) {
+    const res = await fetch(path, { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  async function apiPost(path, payload) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Quick-Repeater': '1',
+      },
+      body: JSON.stringify(payload || {}),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  function renderStatus() {
+    const st = state.status;
+    if (!st) return;
+
+    const lanIp = st.lan_ip || '192.168.8.1';
+    $('adminLink').href = 'http://' + lanIp + '/';
+
+    const rep = st.repeater || {};
+    const uplinks = st.uplinks || {};
+    const isRepConnected = (rep.state === 2 || rep.state_s === 'connected') && rep.ssid;
+    const isConnecting = Boolean(state.connectingTarget) || rep.state === 1 || rep.state_s === 'connecting';
+    const hasWiredWan = (uplinks.wan && uplinks.wan.up) || (uplinks.secondwan && uplinks.secondwan.up);
+    const hasTether = uplinks.tethering && uplinks.tethering.up;
+
+    const surface = $('connSurface');
+
+    if (isConnecting) {
+      const target = state.connectingTarget || rep.ssid || 'network';
+      const elapsed = state.connectStartedAt ? (Date.now() - state.connectStartedAt) / 1000 : 0;
+      const stepText = elapsed > 8
+        ? 'Authenticating and waiting for an IP address…'
+        : 'Associating with access point…';
+      surface.innerHTML = `
+        <div class="progress-track"><div class="progress-bar"></div></div>
+        <div class="conn-row">
+          <div class="conn-icon busy">${wifiArcsSvg(-50)}</div>
+          <div class="conn-body">
+            <div class="conn-title">Joining ${esc(target)}</div>
+            <div class="conn-sub">${esc(stepText)}</div>
+          </div>
+        </div>
+      `;
+    } else if (isRepConnected) {
+      const ipClean = (rep.ip || '').replace(/\/\d+$/, '');
+      const parts = [];
+      if (rep.band) parts.push(formatBandName(rep.band));
+      if (ipClean) parts.push(`<span class="mono">${esc(ipClean)}</span>`);
+      if (rep.signal != null) parts.push(esc(rep.signal + ' dBm'));
+      surface.innerHTML = `
+        <div class="conn-row">
+          <div class="conn-icon online">${wifiArcsSvg(rep.signal)}</div>
+          <div class="conn-body">
+            <div class="conn-title">${esc(rep.ssid)}</div>
+            <div class="conn-sub">${parts.join(' · ')}</div>
+          </div>
+          <button id="disconnectBtn" class="btn-outline" type="button">Disconnect</button>
+        </div>
+      `;
+      $('disconnectBtn').onclick = doDisconnect;
+    } else if (hasWiredWan || hasTether) {
+      const label = hasWiredWan ? 'Ethernet WAN' : 'USB Tethering';
+      const rawIp = (uplinks.wan && uplinks.wan.ip) || (uplinks.secondwan && uplinks.secondwan.ip) || (uplinks.tethering && uplinks.tethering.ip) || '';
+      const ipClean = rawIp.replace(/\/\d+$/, '');
+      surface.innerHTML = `
+        <div class="conn-row">
+          <div class="conn-icon online">${ethernetSvg()}</div>
+          <div class="conn-body">
+            <div class="conn-title">${esc(label)}</div>
+            <div class="conn-sub">${ipClean ? `<span class="mono">${esc(ipClean)}</span> · ` : ''}Connected</div>
+          </div>
+        </div>
+      `;
+    } else {
+      surface.innerHTML = `
+        <div class="conn-row">
+          <div class="conn-icon">${wifiArcsSvg(-90)}</div>
+          <div class="conn-body">
+            <div class="conn-title">Not connected</div>
+            <div class="conn-sub">Select a Wi-Fi network below to get online</div>
+          </div>
+        </div>
+      `;
+    }
+
+    $('portalFoot').textContent = st.portal_active ? 'Captive redirect on' : 'Redirect off';
+
+    // Notice slot (connection result, error, or hotel captive portal detected)
+    const noticeSlot = $('noticeSlot');
+    let activeNotice = state.notice;
+    if (!activeNotice && isRepConnected && rep.portal) {
+      activeNotice = {
+        type: 'warn',
+        title: 'Hotel sign-in required',
+        text: 'This network has a captive portal. Local redirect is off so you can sign in directly.',
+        hotelAction: true,
+        dismissible: false,
+      };
+    }
+
+    if (activeNotice) {
+      noticeSlot.className = '';
+      noticeSlot.innerHTML = `
+        <div class="notice ${esc(activeNotice.type)}">
+          <div class="notice-body">
+            <div class="notice-title">${esc(activeNotice.title)}</div>
+            <div class="notice-text">${esc(activeNotice.text)}</div>
+            ${activeNotice.hotelAction ? `
+              <div class="notice-actions">
+                <a class="btn btn-primary btn-sm" href="http://neverssl.com/">Open Captive Portal</a>
+              </div>
+            ` : ''}
+          </div>
+          ${activeNotice.dismissible !== false ? `
+            <button id="dismissNotice" class="icon-close" type="button" aria-label="Dismiss">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          ` : ''}
+        </div>
+      `;
+      const dismissBtn = $('dismissNotice');
+      if (dismissBtn) {
+        dismissBtn.onclick = () => {
+          state.notice = null;
+          renderStatus();
+        };
+      }
+    } else {
+      noticeSlot.className = 'hide';
+      noticeSlot.innerHTML = '';
+    }
+  }
+
+  function renderNetworks() {
+    const listEl = $('netList');
+    const filterBar = $('filterBar');
+    const total = state.networks.length;
+
+    filterBar.classList.toggle('hide', total < 8 && !state.filter);
+    $('listTitle').textContent = total ? `Available Networks (${total})` : 'Available Networks';
+
+    const q = state.filter.trim().toLowerCase();
+    const visible = q
+      ? state.networks.filter(n => n.ssid.toLowerCase().includes(q))
+      : state.networks;
+
+    if (!visible.length) {
+      const msg = q
+        ? `No networks matching "${state.filter.trim()}"`
+        : (state.scanning ? 'Scanning nearby networks…' : 'No networks found');
+      listEl.innerHTML = `<div class="empty-state">${esc(msg)}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = visible.map(n => {
+      const meta = [];
+      if (n.connected) {
+        meta.push('<span class="tag-connected">Connected</span>');
+      } else if (n.saved) {
+        meta.push('<span class="tag-saved">Saved</span>');
+      }
+      if (!n.secured) {
+        meta.push('<span class="tag-open">Open</span>');
+      }
+      const bands = formatBandsList(n);
+      if (bands) meta.push(esc(bands));
+
+      return `
+        <button class="net-row ${n.connected ? 'is-connected' : ''}" type="button" data-ssid="${esc(n.ssid)}">
+          <span class="wifi-ico">${wifiArcsSvg(n.signal)}</span>
+          <span class="net-info">
+            <span class="net-ssid" style="display:block;">${esc(n.ssid)}</span>
+            <span class="net-sub" style="display:block;">${meta.join(' · ')}</span>
+          </span>
+          <span class="net-trail">
+            ${n.secured ? lockSvg() : ''}
+            ${chevronSvg()}
+          </span>
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.net-row').forEach(btn => {
+      btn.onclick = () => {
+        const ssid = btn.getAttribute('data-ssid');
+        const net = state.networks.find(x => x.ssid === ssid);
+        if (net) openNetworkSheet(net);
+      };
+    });
+  }
+
+  function bindEyeButtons(container) {
+    container.querySelectorAll('.eye-toggle').forEach(btn => {
+      btn.onclick = () => {
+        const input = container.querySelector('#' + btn.getAttribute('data-for'));
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.innerHTML = eyeSvg(show);
+        btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        input.focus();
+      };
+    });
+  }
+
+  function renderSheet() {
+    const backdrop = $('sheetBackdrop');
+    const sh = state.sheet;
+    if (!sh) {
+      backdrop.classList.remove('open');
+      return;
+    }
+
+    const body = $('sheetBody');
+    const submitBtn = $('sheetSubmit');
+
+    if (sh.mode === 'hidden') {
+      $('sheetTitle').textContent = 'Join hidden network';
+      $('sheetMeta').textContent = 'Enter the exact network name and password';
+      $('sheetRemember').checked = true;
+      submitBtn.textContent = 'Connect';
+      body.innerHTML = `
+        <div class="field">
+          <label for="fSsid">Network name (SSID)</label>
+          <div class="input-box">
+            <input id="fSsid" class="plain" name="ssid" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="fKey">Password (optional for open networks)</label>
+          <div class="input-box">
+            <input id="fKey" name="key" type="password" autocomplete="off">
+            <button class="eye-toggle" type="button" data-for="fKey" aria-label="Show password">${eyeSvg(false)}</button>
+          </div>
+        </div>
+      `;
+      bindEyeButtons(body);
+      backdrop.classList.add('open');
+      setTimeout(() => { const el = $('fSsid'); if (el) el.focus(); }, 60);
+      return;
+    }
+
+    const n = sh.net;
+    const metaParts = [formatBandsList(n), n.security, n.signal != null ? (n.signal + ' dBm') : ''].filter(Boolean);
+    $('sheetTitle').textContent = n.ssid;
+    $('sheetMeta').textContent = metaParts.join(' · ');
+    $('sheetRemember').checked = true;
+    submitBtn.textContent = n.connected ? 'Reconnect' : 'Connect';
+
+    const useSavedKey = n.secured && n.saved && n.saved_has_key && !sh.editPassword;
+
+    if (!n.secured) {
+      body.innerHTML = `
+        <div class="saved-row">
+          <span>Open network — no password required.</span>
+        </div>
+      `;
+    } else if (useSavedKey) {
+      body.innerHTML = `
+        <div class="saved-row">
+          <span>Using saved password</span>
+          <button id="changePwBtn" class="btn-text" type="button">Change</button>
+        </div>
+      `;
+      $('changePwBtn').onclick = () => {
+        state.sheet.editPassword = true;
+        renderSheet();
+      };
+    } else {
+      const isEnterprise = n.security === 'Enterprise';
+      body.innerHTML = `
+        ${isEnterprise ? `
+          <div class="field">
+            <label for="fIdentity">Username</label>
+            <div class="input-box">
+              <input id="fIdentity" class="plain" name="identity" type="text" autocomplete="off" autocapitalize="none" required>
+            </div>
+          </div>
+        ` : ''}
+        <div class="field">
+          <label for="fKey">Password</label>
+          <div class="input-box">
+            <input id="fKey" name="key" type="password" autocomplete="off" required>
+            <button class="eye-toggle" type="button" data-for="fKey" aria-label="Show password">${eyeSvg(false)}</button>
+          </div>
+        </div>
+      `;
+      bindEyeButtons(body);
+    }
+
+    backdrop.classList.add('open');
+    setTimeout(() => {
+      const firstInput = body.querySelector('input');
+      if (firstInput) firstInput.focus();
+    }, 60);
+  }
+
+  function openNetworkSheet(net) {
+    state.sheet = { mode: 'network', net, editPassword: false };
+    renderSheet();
+  }
+
+  function openHiddenSheet() {
+    state.sheet = { mode: 'hidden', net: null, editPassword: false };
+    renderSheet();
+  }
+
+  function closeSheet() {
+    state.sheet = null;
+    renderSheet();
+  }
+
+  function setScanning(on) {
+    state.scanning = on;
+    $('scanBtn').disabled = on;
+    $('scanIcon').classList.toggle('spin', on);
+    $('scanLabel').textContent = on ? 'Scanning…' : 'Refresh';
+  }
+
+  async function refreshStatus() {
+    try {
+      const data = await apiGet('/api/status');
+      state.status = data;
+
+      if (state.connectingTarget) {
+        const rep = data.repeater || {};
+        const elapsed = (Date.now() - state.connectStartedAt) / 1000;
+        const matched = (rep.state === 2 || rep.state_s === 'connected') && rep.ssid === state.connectingTarget;
+
+        if (matched) {
+          const ipClean = (rep.ip || '').replace(/\/\d+$/, '');
+          state.connectingTarget = null;
+          state.notice = {
+            type: 'ok',
+            title: 'Connected to ' + rep.ssid,
+            text: rep.portal
+              ? 'Hotel login page detected. Local redirect is off — tap below to sign in.'
+              : (ipClean ? `Assigned ${ipClean}. ` : '') + 'Local redirect is off. You can close this window, or open a hotel login page if prompted.',
+            hotelAction: true,
+            dismissible: true,
+          };
+          scanNetworks(true);
+        } else if (rep.fail_type && elapsed > 4) {
+          state.connectingTarget = null;
+          state.notice = {
+            type: 'err',
+            title: 'Connection failed (' + rep.fail_type + ')',
+            text: 'Verify the Wi-Fi password and try again.',
+            hotelAction: false,
+            dismissible: true,
+          };
+        } else if (elapsed > 35) {
+          state.connectingTarget = null;
+          state.notice = {
+            type: 'err',
+            title: 'Connection timed out',
+            text: 'The access point did not respond in time. Check the password or signal and retry.',
+            hotelAction: false,
+            dismissible: true,
+          };
+        }
+      }
+
+      renderStatus();
+    } catch (_) {
+      // Quiet retry during channel switch
+    }
+  }
+
+  async function scanNetworks(cached) {
+    if (state.scanning && !cached) return;
+    if (!cached) setScanning(true);
+    try {
+      const data = await apiGet('/api/scan?cached=' + (cached ? '1' : '0'));
+      if (Array.isArray(data.networks) && (data.networks.length > 0 || !cached)) {
+        state.networks = data.networks;
+        renderNetworks();
+      }
+    } catch (err) {
+      if (!cached && !state.networks.length) {
+        $('netList').innerHTML = `<div class="empty-state">Scan failed: ${esc(err.message)}</div>`;
+      }
+    } finally {
+      if (!cached) setScanning(false);
+    }
+  }
+
+  async function doConnect(payload) {
+    closeSheet();
+    state.notice = null;
+    state.connectingTarget = payload.ssid;
+    state.connectStartedAt = Date.now();
+    renderStatus();
+
+    try {
+      await apiPost('/api/connect', payload);
+      scheduleFastPoll();
+    } catch (err) {
+      state.connectingTarget = null;
+      state.notice = {
+        type: 'err',
+        title: 'Could not start connection',
+        text: err.message,
+        hotelAction: false,
+        dismissible: true,
+      };
+      renderStatus();
+    }
+  }
+
+  async function doDisconnect() {
+    const btn = $('disconnectBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Disconnecting…';
+    }
+    state.notice = null;
+    try {
+      await apiPost('/api/disconnect', {});
+      await refreshStatus();
+      scanNetworks(false);
+    } catch (err) {
+      state.notice = {
+        type: 'err',
+        title: 'Disconnect failed',
+        text: err.message,
+        hotelAction: false,
+        dismissible: true,
+      };
+      renderStatus();
+    }
+  }
+
+  function scheduleFastPoll() {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => {
+      refreshStatus();
+      if (!state.connectingTarget) {
+        clearInterval(state.pollTimer);
+        state.pollTimer = setInterval(refreshStatus, 5000);
+      }
+    }, 1200);
+  }
+
+  // Event bindings
+  $('scanBtn').onclick = () => scanNetworks(false);
+  $('hiddenBtn').onclick = openHiddenSheet;
+  $('sheetClose').onclick = closeSheet;
+  $('sheetCancel').onclick = closeSheet;
+
+  $('sheetBackdrop').onclick = (e) => {
+    if (e.target === $('sheetBackdrop')) closeSheet();
+  };
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.sheet) closeSheet();
+  });
+
+  $('filterInput').oninput = (e) => {
+    state.filter = e.target.value;
+    renderNetworks();
+  };
+
+  $('sheetForm').onsubmit = (e) => {
+    e.preventDefault();
+    const sh = state.sheet;
+    if (!sh) return;
+
+    const remember = $('sheetRemember').checked;
+
+    if (sh.mode === 'hidden') {
+      const ssid = ($('fSsid').value || '').trim();
+      if (!ssid) return;
+      doConnect({
+        ssid,
+        key: $('fKey').value || '',
+        remember,
+        use_saved: false,
+      });
+      return;
+    }
+
+    const n = sh.net;
+    const useSaved = n.secured && n.saved && n.saved_has_key && !sh.editPassword;
+    const keyEl = $('fKey');
+    const idEl = $('fIdentity');
+
+    doConnect({
+      ssid: n.ssid,
+      key: keyEl ? keyEl.value : '',
+      identity: idEl ? idEl.value : '',
+      remember,
+      use_saved: useSaved,
+    });
+  };
+
+  // Initial load: instant cached scan + live refresh
+  refreshStatus();
+  scanNetworks(true).then(() => scanNetworks(false));
+  state.pollTimer = setInterval(refreshStatus, 5000);
+})();
+</script>
+</body>
+</html>

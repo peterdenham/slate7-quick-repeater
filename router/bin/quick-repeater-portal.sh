@@ -1,0 +1,166 @@
+#!/bin/sh
+# Slate 7 Quick Repeater — Offline Captive Portal Toggle
+# Enables DNS interception of OS connectivity-check domains ONLY when all WAN uplinks
+# (Ethernet WAN, Second WAN, Repeater WWAN, USB Tethering, Cellular Modem) are down.
+# Immediately disables interception upon uplink association (never waits for external ping)
+# so real hotel captive portals pass through untouched.
+
+set -eu
+
+PORTAL_FILE="/tmp/hosts/quick-repeater"
+TMP_FILE="/tmp/quick-repeater.hosts.tmp"
+LOCK_DIR="/tmp/quick-repeater.lock"
+TAG="quick-repeater"
+
+PORTAL_HOSTS="
+connectivitycheck.gstatic.com
+clients3.google.com
+connectivitycheck.android.com
+captive.apple.com
+www.msftconnecttest.com
+www.msftncsi.com
+detectportal.firefox.com
+"
+
+acquire_lock() {
+    local tries=0
+    while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 30 ]; then
+            # Stale lock guard
+            rmdir "$LOCK_DIR" 2>/dev/null || rm -rf "$LOCK_DIR" 2>/dev/null || true
+            mkdir "$LOCK_DIR" 2>/dev/null || true
+            break
+        fi
+        sleep 1
+    done
+    trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
+}
+
+get_lan_ip() {
+    local ip
+    ip="$(uci -q get network.lan.ipaddr 2>/dev/null || true)"
+    if [ -n "$ip" ]; then
+        printf '%s' "$ip"
+    else
+        printf '192.168.8.1'
+    fi
+}
+
+signal_dnsmasq() {
+    # dnsmasq runs inside a ujail PID namespace (its pidfile contains "1"),
+    # so signal it via procd's ubus service interface.
+    if ubus call service signal '{"name":"dnsmasq","signal":1}' >/dev/null 2>&1; then
+        return 0
+    fi
+    /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+}
+
+# Returns 0 if any WAN uplink is associated/up, 1 if completely offline.
+any_wan_up() {
+    local iface status up rep_state
+
+    # Check all known WAN-class netifd interfaces
+    for iface in $(ubus list 'network.interface.*' 2>/dev/null | sed 's/^network\.interface\.//'); do
+        case "$iface" in
+            wan|wan6|secondwan|secondwan6|wwan|wwan6|tethering|tethering6|modem_*|cellular*)
+                status="$(ubus call "network.interface.${iface}" status 2>/dev/null || true)"
+                up="$(printf '%s' "$status" | jsonfilter -e '@.up' 2>/dev/null || true)"
+                if [ "$up" = "true" ]; then
+                    return 0
+                fi
+                ;;
+        esac
+    done
+
+    # Also check repeater state directly (state 2 = connected)
+    rep_state="$(ubus call repeater status 2>/dev/null | jsonfilter -e '@.state' 2>/dev/null || true)"
+    if [ "$rep_state" = "2" ]; then
+        return 0
+    fi
+
+    return 1
+}
+
+enable_portal() {
+    local lan_ip host
+    lan_ip="$(get_lan_ip)"
+    mkdir -p /tmp/hosts
+
+    {
+        printf '# Managed by quick-repeater (active only while all WAN uplinks are down)\n'
+        for host in $PORTAL_HOSTS; do
+            printf '%s %s\n' "$lan_ip" "$host"
+        done
+    } > "$TMP_FILE"
+
+    if [ -f "$PORTAL_FILE" ] && cmp -s "$TMP_FILE" "$PORTAL_FILE"; then
+        rm -f "$TMP_FILE"
+        return 0
+    fi
+
+    mv -f "$TMP_FILE" "$PORTAL_FILE"
+    chmod 644 "$PORTAL_FILE"
+    signal_dnsmasq
+    logger -t "$TAG" "Offline captive portal ENABLED (redirecting connectivity probes to ${lan_ip}:8088)"
+}
+
+disable_portal() {
+    if [ ! -f "$PORTAL_FILE" ]; then
+        return 0
+    fi
+    rm -f "$PORTAL_FILE"
+    signal_dnsmasq
+    logger -t "$TAG" "Offline captive portal DISABLED (WAN uplink active)"
+}
+
+reconcile() {
+    if any_wan_up; then
+        disable_portal
+    else
+        enable_portal
+    fi
+}
+
+print_status() {
+    local wan_state="offline"
+    local portal_state="off"
+    if any_wan_up; then
+        wan_state="online"
+    fi
+    if [ -f "$PORTAL_FILE" ]; then
+        portal_state="on"
+    fi
+    printf 'wan=%s portal=%s lan_ip=%s file=%s\n' "$wan_state" "$portal_state" "$(get_lan_ip)" "$PORTAL_FILE"
+}
+
+CMD="${1:-reconcile}"
+
+case "$CMD" in
+    reconcile)
+        acquire_lock
+        reconcile
+        ;;
+    on|enable)
+        acquire_lock
+        enable_portal
+        ;;
+    off|disable)
+        acquire_lock
+        disable_portal
+        ;;
+    watchdog)
+        # Lightweight safety-net loop alongside hotplug.d
+        while true; do
+            ( acquire_lock; reconcile ) || true
+            sleep 8
+        done
+        ;;
+    status)
+        print_status
+        ;;
+    *)
+        echo "Usage: $0 {reconcile|on|off|status|watchdog}" >&2
+        exit 1
+        ;;
+esac
