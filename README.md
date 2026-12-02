@@ -4,6 +4,18 @@ A lightweight, router-hosted **offline auto-popup Wi-Fi picker** for the **GL.iN
 
 Plug in your Slate 7 at a hotel, Airbnb, or café, join its Wi-Fi from your phone, and immediately get the OS **"Sign in to network"** prompt with a clean, single-purpose Wi-Fi picker — no app, no typing `192.168.8.1`, and no logging into the full router admin UI.
 
+## Demo
+
+<p align="center">
+  <img src="docs/demo/slate7-quick-repeater-demo.gif" alt="Slate 7 Quick Repeater end-to-end demo" width="800" />
+</p>
+
+<p align="center">
+  <a href="docs/demo/slate7-quick-repeater-demo.mp4">Watch full 720p 30fps MP4 video</a>
+</p>
+
+### Mobile UI Screenshots
+
 <p align="center">
   <img src="docs/screenshots/wifi-light.png" alt="Slate 7 Quick Repeater — Light mode connected" width="265" />
   <img src="docs/screenshots/wifi-dark.png" alt="Slate 7 Quick Repeater — Dark mode offline" width="265" />
