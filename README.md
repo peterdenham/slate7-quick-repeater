@@ -40,7 +40,7 @@ Slate 7 Quick Repeater automates that flow:
 
 ### Tested On
 - **Hardware:** GL.iNet Slate 7 (`GL-BE3600`)
-- **Firmware:** GL.iNet `4.10.1` (`OpenWrt 23.05-SNAPSHOT`) with stock `nginx` + `ngx_http_lua_module`, `oui.ubus`, and `dnsmasq` (`addn-hosts=/tmp/hosts` + `filter-AAAA`)
+- **Firmware:** GL.iNet `4.10.1` & `4.10.3` (`OpenWrt 23.05-SNAPSHOT`) with stock `nginx` + `ngx_http_lua_module`, `oui.ubus`, and `dnsmasq` (`addn-hosts=/tmp/hosts` + `filter-AAAA`)
 
 ### Prerequisites
 - Your computer connected to the Slate 7's Wi-Fi or LAN (default router IP `192.168.8.1`)
@@ -133,9 +133,9 @@ Follow these steps carefully:
    - `POST http://<ROUTER_IP>:8088/api/disconnect` **without** the `X-Quick-Repeater: 1` header returns `403` (CSRF protection working)
    - Captive-portal toggle test (takes <2 seconds):
      - Run `/usr/sbin/quick-repeater-portal on` on the router
-     - Confirm `dig +noall +answer @<ROUTER_IP> connectivitycheck.gstatic.com A` returns `<ROUTER_IP>` with `TTL=0`
-     - Confirm `curl -sI -H "Host: connectivitycheck.gstatic.com" http://<ROUTER_IP>/generate_204` returns `302` to `http://<ROUTER_IP>:8088/`
-     - Immediately run `/usr/sbin/quick-repeater-portal reconcile` and confirm DNS reverts to the real upstream IP and `/tmp/hosts/quick-repeater` is removed
+     - Confirm `dig +noall +answer @<ROUTER_IP> connectivitycheck.gstatic.com A` returns `198.51.100.1` with `TTL=0`
+     - Confirm `curl -sI -H "Host: connectivitycheck.gstatic.com" http://198.51.100.1/generate_204` returns `302` to `http://<ROUTER_IP>:8088/`
+     - Immediately run `/usr/sbin/quick-repeater-portal reconcile` and confirm DNS reverts to the real upstream IP, `/tmp/hosts/quick-repeater` is removed, and `/usr/sbin/quick-repeater-portal status` reports `portal=off nat=off`
    - Confirm `quick-repeater` watchdog is running and `logread | grep -iE "dnsmasq|quick-repeater"` shows clean reloads without errors.
 6. **Report results** concisely and tell me how to test the offline auto-popup on my phone and how to roll back via `./scripts/uninstall.sh`.
 ````
@@ -150,7 +150,7 @@ Follow these steps carefully:
 | `router/lua/quick_repeater_api.lua` | `/usr/share/quick-repeater/api.lua` | Native `nginx` Lua API using GL.iNet's `oui.ubus` cosocket proxy and `uci` |
 | `router/lua/portal_redirect.lua` | `/usr/share/quick-repeater/portal_redirect.lua` | Port `80` handler for OS connectivity probes (`302` while offline, `204` fallback if stale DNS) |
 | `router/nginx/quick-repeater.conf` | `/etc/nginx/conf.d/quick-repeater.conf` | Port `8088` UI/API server + named port `80` captive-probe server (leaves `gl.conf` untouched) |
-| `router/bin/quick-repeater-portal.sh` | `/usr/sbin/quick-repeater-portal` | Checks WAN uplink association and toggles `/tmp/hosts/quick-repeater` + `procd` `SIGHUP` to jailed `dnsmasq` |
+| `router/bin/quick-repeater-portal.sh` | `/usr/sbin/quick-repeater-portal` | Checks WAN uplink association and toggles `/tmp/hosts/quick-repeater` (`198.51.100.1`), temporary TCP/80 `PREROUTING` redirect, and `procd` `SIGHUP` to jailed `dnsmasq` |
 | `router/hotplug/99-quick-repeater` | `/etc/hotplug.d/iface/99-quick-repeater` | Instant `<100ms` trigger on `ifup` / `ifdown` / `ifupdate` for WAN interfaces |
 | `router/init/quick-repeater` | `/etc/init.d/quick-repeater` | Boot reconcile + lightweight 8-second `procd` safety-net watchdog |
 
@@ -171,6 +171,8 @@ Follow these steps carefully:
   ```sh
   ssh root@192.168.8.1 'logread | grep -iE "quick-repeater|dnsmasq" | tail -n 30'
   ```
+- **Why do offline probes resolve to `198.51.100.1` instead of `192.168.8.1`?**
+  Modern Android (`NetworkMonitor`) ignores captive-portal probes that resolve to private RFC 1918 addresses (`192.168.x.x`), marking Wi-Fi as "Connected, no internet" instead of showing the sign-in sheet. Resolving probe domains to `198.51.100.1` (RFC 5737 TEST-NET-2) and temporarily redirecting TCP/80 for that IP to the router's port `80` while offline triggers Android's native sign-in sheet immediately and cleans up automatically once any WAN uplink connects.
 - **Why does `dnsmasq` use `ubus call service signal` instead of `kill -HUP`?**
   On OpenWrt 23.05 / GL.iNet 4.x, `dnsmasq` runs inside a `ujail` PID namespace so its PID file contains `1`. Signaling via `procd` (`ubus call service signal '{"name":"dnsmasq","signal":1}'`) delivers `SIGHUP` cleanly into the jail with zero restart and zero DHCP interruption.
 - **Phone doesn't auto-popup when offline:**

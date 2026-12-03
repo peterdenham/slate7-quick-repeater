@@ -109,12 +109,12 @@ local function get_lan_ip()
     return "192.168.8.1"
 end
 
+-- NOTE: Do NOT wrap ubus.call() in pcall(). GL.iNet's nginx uses standard Lua 5.1
+-- (not LuaJIT), and oui.ubus uses yielding ngx.socket cosockets which throw
+-- "attempt to yield across metamethod/C-call boundary" inside pcall().
+-- oui.ubus.call() already returns nil, err on failure.
 local function safe_ubus_call(object, method, params, timeout)
-    local ok, res, err = pcall(ubus.call, object, method, params or {}, timeout)
-    if not ok then
-        return nil, tostring(res)
-    end
-    return res, err
+    return ubus.call(object, method, params or {}, timeout)
 end
 
 local function iface_is_up(name)

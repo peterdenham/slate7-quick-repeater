@@ -18,6 +18,16 @@ fi
 rm -f /tmp/hosts/quick-repeater /tmp/quick-repeater.hosts.tmp*
 rm -rf /tmp/quick-repeater.lock
 
+# Remove any leftover offline portal NAT redirect rules
+if command -v iptables >/dev/null 2>&1; then
+    while iptables -t nat -D PREROUTING -d 198.51.100.1 -p tcp --dport 80 -j REDIRECT --to-ports 80 2>/dev/null; do
+        :
+    done
+fi
+if command -v nft >/dev/null 2>&1; then
+    nft delete table ip quick_repeater_nat 2>/dev/null || true
+fi
+
 rm -f \
     /etc/nginx/conf.d/quick-repeater.conf \
     /usr/sbin/quick-repeater-portal \

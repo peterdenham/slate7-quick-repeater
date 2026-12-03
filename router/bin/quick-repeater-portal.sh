@@ -2,14 +2,24 @@
 # Slate 7 Quick Repeater — Offline Captive Portal Toggle
 # Enables DNS interception of OS connectivity-check domains ONLY when all WAN uplinks
 # (Ethernet WAN, Second WAN, Repeater WWAN, USB Tethering, Cellular Modem) are down.
-# Immediately disables interception upon uplink association (never waits for external ping)
-# so real hotel captive portals pass through untouched.
+#
+# Resolves probe domains to 198.51.100.1 (RFC 5737 TEST-NET-2, non-RFC1918) and
+# redirects TCP/80 for that address to the router's port 80 while offline. Using a
+# public-looking test IP satisfies modern Android NetworkMonitor, which ignores
+# captive-portal probes that resolve to private RFC 1918 LAN addresses.
+#
+# Immediately disables interception and removes the NAT redirect upon uplink
+# association (never waits for external ping) so real hotel captive portals pass
+# through untouched.
 
 set -eu
 
 PORTAL_FILE="/tmp/hosts/quick-repeater"
 TMP_FILE="/tmp/quick-repeater.hosts.tmp.$$"
 LOCK_DIR="/tmp/quick-repeater.lock"
+# RFC 5737 TEST-NET-2: non-private IP so Android triggers its captive-portal sheet
+PORTAL_VIP="198.51.100.1"
+NFT_TABLE="quick_repeater_nat"
 TAG="quick-repeater"
 
 PORTAL_HOSTS="
@@ -60,6 +70,50 @@ get_lan_ip() {
     fi
 }
 
+ensure_nat_redirect() {
+    if command -v iptables >/dev/null 2>&1; then
+        if iptables -t nat -C PREROUTING -d "$PORTAL_VIP" -p tcp --dport 80 -j REDIRECT --to-ports 80 2>/dev/null; then
+            return 0
+        fi
+        if iptables -t nat -I PREROUTING -d "$PORTAL_VIP" -p tcp --dport 80 -j REDIRECT --to-ports 80 2>/dev/null; then
+            return 0
+        fi
+    fi
+    if command -v nft >/dev/null 2>&1; then
+        if ! nft list table ip "$NFT_TABLE" >/dev/null 2>&1; then
+            nft -f - <<EOF
+table ip $NFT_TABLE {
+    chain prerouting {
+        type nat hook prerouting priority dstnat - 5; policy accept;
+        ip daddr $PORTAL_VIP tcp dport 80 redirect to :80
+    }
+}
+EOF
+        fi
+    fi
+}
+
+remove_nat_redirect() {
+    if command -v iptables >/dev/null 2>&1; then
+        while iptables -t nat -D PREROUTING -d "$PORTAL_VIP" -p tcp --dport 80 -j REDIRECT --to-ports 80 2>/dev/null; do
+            :
+        done
+    fi
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table ip "$NFT_TABLE" 2>/dev/null || true
+    fi
+}
+
+nat_redirect_active() {
+    if command -v iptables >/dev/null 2>&1; then
+        iptables -t nat -C PREROUTING -d "$PORTAL_VIP" -p tcp --dport 80 -j REDIRECT --to-ports 80 2>/dev/null && return 0
+    fi
+    if command -v nft >/dev/null 2>&1; then
+        nft list table ip "$NFT_TABLE" >/dev/null 2>&1 && return 0
+    fi
+    return 1
+}
+
 signal_dnsmasq() {
     # dnsmasq runs inside a ujail PID namespace (its pidfile contains "1"),
     # so signal it via procd's ubus service interface.
@@ -104,10 +158,13 @@ enable_portal() {
     lan_ip="$(get_lan_ip)"
     mkdir -p /tmp/hosts
 
+    # Always ensure NAT redirect is present (self-heals after firewall reloads)
+    ensure_nat_redirect
+
     {
         printf '# Managed by quick-repeater (active only while all WAN uplinks are down)\n'
         for host in $PORTAL_HOSTS; do
-            printf '%s %s\n' "$lan_ip" "$host"
+            printf '%s %s\n' "$PORTAL_VIP" "$host"
         done
     } > "$TMP_FILE"
 
@@ -119,11 +176,20 @@ enable_portal() {
     mv -f "$TMP_FILE" "$PORTAL_FILE"
     chmod 644 "$PORTAL_FILE"
     signal_dnsmasq
-    logger -t "$TAG" "Offline captive portal ENABLED (redirecting connectivity probes to ${lan_ip}:8088)"
+    logger -t "$TAG" "Offline captive portal ENABLED (${PORTAL_VIP}:80 -> ${lan_ip}:8088)"
 }
 
 disable_portal() {
+    local had_nat=0
+    if nat_redirect_active; then
+        had_nat=1
+    fi
+    remove_nat_redirect
+
     if [ ! -f "$PORTAL_FILE" ]; then
+        if [ "$had_nat" -eq 1 ]; then
+            logger -t "$TAG" "Offline captive portal NAT redirect removed (WAN uplink active)"
+        fi
         return 0
     fi
     rm -f "$PORTAL_FILE"
@@ -142,13 +208,18 @@ reconcile() {
 print_status() {
     local wan_state="offline"
     local portal_state="off"
+    local nat_state="off"
     if any_wan_up; then
         wan_state="online"
     fi
     if [ -f "$PORTAL_FILE" ]; then
         portal_state="on"
     fi
-    printf 'wan=%s portal=%s lan_ip=%s file=%s\n' "$wan_state" "$portal_state" "$(get_lan_ip)" "$PORTAL_FILE"
+    if nat_redirect_active; then
+        nat_state="on"
+    fi
+    printf 'wan=%s portal=%s nat=%s portal_vip=%s lan_ip=%s file=%s\n' \
+        "$wan_state" "$portal_state" "$nat_state" "$PORTAL_VIP" "$(get_lan_ip)" "$PORTAL_FILE"
 }
 
 CMD="${1:-reconcile}"
